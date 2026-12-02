@@ -317,3 +317,10 @@ table.profils td.nouveau, table.profils tr.porte td.nouveau, .acc-table td.nouve
 /* ---------- ligne de la liste sans équivalent dans la nouvelle finition (écran seulement) ---------- */
 .liste tr.sans-code td:first-child, .liste tr.sans-code td:first-child input { background: #ffd9a8; }
 @media print { .liste tr.sans-code td:first-child, .liste tr.sans-code td:first-child input { background: transparent; } }
+
+/* ---------- fenêtre « Porte complète » : sélection de plusieurs portes ---------- */
+.selection-portes { list-style: none; margin: 8px 0 0; padding: 0; }
+.selection-portes li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; margin: 3px 0; background: var(--gris-clair, #eef1f5); border-radius: 6px; font-size: 13px; }
+/* ---------- liste CODE / Désignation : colonne code plus étroite, désignation plus large ---------- */
+.liste .c1 { width: 20%; } .liste .c2 { width: 50%; } .liste .c3 { width: 14%; } .liste .c4 { width: 16%; }
+@media print { .liste .c1 { width: 17% !important; } .liste .c2 { width: 55% !important; } .liste .c3 { width: 13% !important; } .liste .c4 { width: 15% !important; } }

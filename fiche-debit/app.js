@@ -739,9 +739,9 @@ function ouvrirHuisseries() {
 // Vantail = largeur de l'huisserie − 9 mm (737 → 728, 837 → 828, 937 → 928). Codes cherchés dans le catalogue, d'après la finition de la fiche.
 const VITRAGE_ISO = [['005505', 'Vitrage isolant 33/2silence-8-44/2silence plus value'], ['000379', 'Plinthe automatique']];
 const PORTES_TYPES = [
-  { id: 'sv', nom: 'Vantail SV', extra: [] },
-  { id: 'svIso', nom: 'Vantail SV + vitrage isolant (005505) + plinthe automatique (000379)', extra: VITRAGE_ISO },
-  { id: 'dv', nom: 'Huisserie double : vantail DV + semi-fixe (jeu de 8 paumelles)', dv: true, paum: 'aluIso', extra: [] },
+  { id: 'sv', nom: 'Vantail SV', court: 'Vantail SV', extra: [] },
+  { id: 'svIso', nom: 'Vantail SV + vitrage isolant (005505) + plinthe automatique (000379)', court: 'Vantail SV isolant', extra: VITRAGE_ISO },
+  { id: 'dv', nom: 'Huisserie double : vantail DV + semi-fixe (jeu de 8 paumelles)', court: 'Porte DV', dv: true, paum: 'aluIso', extra: [] },
 ];
 const SEMI_FIXES_STD = [428, 528, 728, 828, 928];                 // semi-fixes au catalogue ; sinon dimension spéciale (sur mesure)
 const CLE_BEQUILLE = 'kty_porte_bequille';
@@ -766,7 +766,7 @@ function ouvrirPorteComplete() {
   const info = h('p', { class: 'bib-message', text: `Finition de la fiche : ${libelleFinition(etat.entete)}. Choisissez la porte puis « Ajouter ».` });
   majLarg();
   const fermer = () => { f.remove(); document.body.style.overflow = ''; };
-  const ajouter = () => {
+  const preparer = () => {                                                  // construit les lignes de la porte choisie (sans les ajouter) ; null si un code manque
     const t = typeCourant(), l = larg.value, n = String(Math.max(1, Math.round(nombre(qte.value)) || 1));
     const sensRe = new RegExp(`p[o0]ussant ${sens.value}`, 'i'), sensInverseRe = new RegExp(`p[o0]ussant ${sens.value === 'droit' ? 'gauche' : 'droit'}`, 'i');   // le semi-fixe est de sens inverse du vantail
     const lignes = [], manque = [], dimV = t.dv ? nombre(vantailDV.value) : nombre(l) - 9;
@@ -780,23 +780,40 @@ function ouvrirPorteComplete() {
     }
     const pa = t.paum ? PAUMELLES_DOUBLES[t.paum] : null, codePa = pa ? pa.codes[etat.entete.finition] || '' : '';
     if (pa && !codePa) manque.push('jeu de paumelles');
-    if (manque.length) { info.textContent = `Pas de code au catalogue pour cette finition : ${manque.join(', ')}. Rien n'a été ajouté (choisissez une autre finition ou ajoutez à la main).`; return; }
+    if (manque.length) { info.textContent = `Pas de code au catalogue pour cette finition : ${manque.join(', ')}. Rien n'a été ajouté (choisissez une autre finition ou ajoutez à la main).`; return null; }
     if (pa) lignes.push({ ref: codePa, designation: pa.des, qte: n });
     lignes.push({ ref: va.ref, designation: abreger(va.des), qte: n });
     if (sf) lignes.push({ ref: sf.ref, designation: abreger(sf.des) + (SEMI_FIXES_STD.includes(dimSF) ? '' : ` (2036x${dimSF})`), qte: n });
     for (const [ref, des] of t.extra) lignes.push({ ref, designation: abreger(INDEX.find(c => c.ref === ref)?.des || des), qte: String(nombre(n) * (t.extraQte || 1)) });
     const b = beqs.find(c => c.ref === beq.value);
     if (b) { lignes.push({ ref: b.ref, designation: abreger(b.des), qte: n }); try { localStorage.setItem(CLE_BEQUILLE, b.ref); } catch { /* stockage indisponible */ } }
-    etat.produits.push(...lignes); rendreProduits(); maj();                        // à la suite, dans l'ordre de la porte (l'huisserie est dans le tableau)
-    info.textContent = `Ajouté (${n} porte${n > 1 ? 's' : ''}) : ${lignes.map(x => x.ref).join(' + ')}. Vous pouvez en ajouter d'autres.`;
+    return { lignes, n, titre: `${n} × ${t.court} — ${t.dv ? `huis. ${l}, vantail ${dimV} + semi-fixe ${dimSF}` : `huis. ${l}, vantail ${dimV}`}, ${sens.value === 'droit' ? 'PD' : 'PG'}` };
   };
+  // Sélection : on prépare plusieurs portes (types, tailles, sens différents) puis on les ajoute toutes d'un coup, dans l'ordre.
+  const selection = [], liste = h('ul', { class: 'selection-portes' });
+  const btnAjouter = h('button', { type: 'button', class: 'bouton principal' });
+  const majSelection = () => {
+    liste.replaceChildren(...selection.map((x, k) => h('li', {}, h('span', { text: x.titre }), h('button', { type: 'button', class: 'retirer', title: 'Retirer de la sélection', 'aria-label': 'Retirer de la sélection', text: '×', onclick: () => { selection.splice(k, 1); majSelection(); } }))));
+    btnAjouter.textContent = selection.length ? `Ajouter les ${selection.length} porte${selection.length > 1 ? 's' : ''} à la fiche` : 'Ajouter à la fiche';
+  };
+  const dansSelection = () => { const r = preparer(); if (!r) return; selection.push(r); majSelection(); info.textContent = `Dans la sélection : ${selection.length} porte${selection.length > 1 ? 's' : ''}. Changez de type ou de taille pour en ajouter une autre, puis « Ajouter à la fiche ».`; };
+  const ajouter = () => {
+    const lot = selection.length ? selection.slice() : [preparer()];
+    if (lot.some(x => !x)) return;
+    const lignes = lot.flatMap(x => x.lignes), nb = lot.reduce((t, x) => t + nombre(x.n), 0);
+    etat.produits.push(...lignes); rendreProduits(); maj();                        // à la suite, dans l'ordre de chaque porte (l'huisserie est dans le tableau)
+    selection.length = 0; majSelection();
+    info.textContent = `Ajouté (${nb} porte${nb > 1 ? 's' : ''}) : ${lignes.map(x => x.ref).join(' + ')}. Vous pouvez en ajouter d'autres.`;
+  };
+  btnAjouter.addEventListener('click', ajouter); majSelection();
   const f = h('div', { class: 'fenetre cloison hors-impression', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Porte complète', onkeydown: ev => { if (ev.key === 'Escape') fermer(); } },
     h('div', { class: 'fenetre-contenu', style: 'max-width:600px' },
       h('div', { class: 'fenetre-tete' }, h('h2', { text: 'Porte complète' })),
       h('p', { class: 'aide', text: 'Ajoute d\'un coup le vantail (et le semi-fixe), les options du type choisi et la béquille, dans un bloc de porte. L\'huisserie se choisit dans le tableau ; sa largeur sert ici à trouver la bonne taille de vantail.' }),
       h('label', {}, 'Type ', type), h('label', {}, 'Largeur de l\'huisserie (déjà choisie dans le tableau) ', larg, ' ', vantailDV, infoDV), h('label', {}, 'Sens ', sens), h('label', {}, 'Béquille ', beq), h('label', {}, 'Nombre de portes ', qte),
+      h('div', {}, h('button', { type: 'button', class: 'bouton', text: '+ Mettre dans la sélection', onclick: dansSelection })), liste,
       info,
-      h('div', { class: 'actions', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'bouton principal', text: 'Ajouter', onclick: ajouter }), h('button', { type: 'button', class: 'bouton', text: 'Terminé', onclick: fermer }))));
+      h('div', { class: 'actions', style: 'margin-top:14px' }, btnAjouter, h('button', { type: 'button', class: 'bouton', text: 'Terminé', onclick: fermer }))));
   document.body.append(f); document.body.style.overflow = 'hidden'; type.focus();
 }
 
