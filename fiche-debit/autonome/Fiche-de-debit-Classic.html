@@ -1980,24 +1980,43 @@ async function chercherDossier(parent, nom) {            // { poignee } trouvée
   if (proches.length > 1) return { ambigu: true };
   return {};
 }
-async function dossierChantier() {                       // Racine / Société / Réf chantier (créés au besoin) ; null si aucun dossier de rangement choisi ou autorisé
-  const racine = await dossierRacine(true); if (!racine) return null;
-  let d = racine;
-  try {
-    for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) {
-      if (!n) continue;
-      const r = await chercherDossier(d, n);
-      if (r.ambigu) return d;                               // plusieurs dossiers ressemblent : on n'en crée pas un de plus, la fenêtre s'ouvre ici
-      d = r.poignee || await d.getDirectoryHandle(n, { create: true });
-    }
-    return d;
-  } catch { return racine; }
+// Rangement des fiches : Dossier / Société / Année / Réf chantier (ex. « PIQUES / 2026 / BUREAU SPINEART V3 »). Le chantier est d'abord cherché dans toutes les années de la société ;
+// s'il n'existe pas, il est créé dans l'année en cours (le dossier de l'année est créé au besoin).
+const estAnnee = n => /^\s*(19|20)\d{2}\b/.test(n);
+async function sousDossiersAnnees(d) {
+  const noms = []; for await (const [n, x] of d.entries()) if (x.kind === 'directory' && estAnnee(n)) noms.push(n);
+  return noms.sort().reverse();                                                  // années récentes d'abord
 }
-async function dossierExistant() {                      // comme dossierChantier, mais sans rien créer : s'arrête au dernier dossier qui existe
-  const racine = await dossierRacine(true); if (!racine) return null;
+async function resoudreChantier(racine, creer) {
+  const societe = nomDossier(etat.entete.societe), chantier = nomDossier(etat.entete.chantier);
   let d = racine;
-  try { for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) { if (!n) continue; const r = await chercherDossier(d, n); if (!r.poignee) break; d = r.poignee; } } catch { /* dossier pas encore créé : on reste au dernier niveau trouvé */ }
-  return d;
+  if (societe) {
+    const r = await chercherDossier(d, societe);
+    if (r.ambigu) return d;                                                      // plusieurs sociétés se ressemblent : rien n'est créé, la fenêtre s'ouvre ici
+    if (r.poignee) d = r.poignee; else if (creer) d = await d.getDirectoryHandle(societe, { create: true }); else return d;
+  }
+  if (!chantier) return d;
+  const annees = await sousDossiersAnnees(d);
+  const direct = await chercherDossier(d, chantier);                              // chantier rangé directement sous la société (ancien rangement)
+  if (direct.poignee) return direct.poignee;
+  for (const a of annees) {
+    const parent = await d.getDirectoryHandle(a), r = await chercherDossier(parent, chantier);
+    if (r.poignee) return r.poignee;
+    if (r.ambigu) return parent;
+  }
+  const an = String(new Date().getFullYear());
+  const dossierAn = annees.find(a => a.trim().startsWith(an));
+  if (!creer) return dossierAn ? await d.getDirectoryHandle(dossierAn) : d;     // chantier pas encore rangé : on s'ouvre dans l'année en cours
+  const parent = dossierAn ? await d.getDirectoryHandle(dossierAn) : await d.getDirectoryHandle(an, { create: true });
+  return await parent.getDirectoryHandle(chantier, { create: true });
+}
+async function dossierChantier() {                       // Racine / Société / Année / Réf chantier (créés au besoin) ; null si aucun dossier de rangement choisi ou autorisé
+  const racine = await dossierRacine(true); if (!racine) return null;
+  try { return await resoudreChantier(racine, true); } catch { return racine; }
+}
+async function dossierExistant() {                      // comme dossierChantier, mais sans rien créer
+  const racine = await dossierRacine(true); if (!racine) return null;
+  try { return await resoudreChantier(racine, false); } catch { return racine; }
 }
 async function ouvrirDialogue() {                       // « Ouvrir… » : s'ouvre dans le dossier du chantier si un dossier de rangement est choisi
   if (window.showOpenFilePicker && await idbLire('racine')) {
@@ -2013,7 +2032,7 @@ async function choisirDossierFiches() {
   if (!window.showDirectoryPicker) { alert('Ce navigateur ne permet pas de choisir un dossier de rangement (utilisez Chrome ou Edge sur PC).'); return; }
   try {
     const d = await window.showDirectoryPicker({ mode: 'readwrite', id: 'kty-fiches' });
-    if (await idbEcrire('racine', d)) annoncer(`Dossier de rangement : « ${d.name} ». Les fiches s'enregistreront dans ${d.name} / Société / Réf chantier.`);
+    if (await idbEcrire('racine', d)) annoncer(`Dossier de rangement : « ${d.name} ». Les fiches s'enregistreront dans ${d.name} / Société / Année / Réf chantier.`);
     else alert('Impossible de mémoriser ce dossier sur cet appareil.');
     majBoutonDossier();
   } catch (err) { if (!err || err.name !== 'AbortError') alert('Impossible de choisir ce dossier.'); }
@@ -2022,7 +2041,7 @@ async function majBoutonDossier() {
   const b = $('btnDossier'); if (!b) return;
   b.hidden = !window.showDirectoryPicker;
   const r = await idbLire('racine'); b.textContent = r ? `Dossier : ${r.name}` : 'Dossier des fiches…';
-  b.title = r ? 'Les fiches s\'enregistrent dans ce dossier, rangées par Société puis Réf chantier. Cliquez pour en choisir un autre.' : 'Choisissez une fois le dossier où vous rangez vos fiches : « Enregistrer sous… » et « Excel » s\'ouvriront ensuite dans le bon dossier (Société / Réf chantier).';
+  b.title = r ? 'Les fiches s\'enregistrent dans ce dossier, rangées par Société, Année puis Réf chantier. Cliquez pour en choisir un autre.' : 'Choisissez une fois le dossier où vous rangez vos fiches : « Enregistrer sous… » et « Excel » s\'ouvriront ensuite dans le bon dossier (Société / Année / Réf chantier).';
 }
 async function telecharger(blob, nom) {
   const ext = nom.split('.').pop().toLowerCase();
