@@ -48,7 +48,7 @@ const FINS = new Set(GAMME.finsApres), RECTANGLES = GAMME.rectangles, SANS_IMAGE
 const NOM_FINITION = { '9005 MAT': '9005 MAT', '7016 FT': '7016 FT', 'BLANC 9016': 'BLANC 9016', 'ANODISÉ': 'ANODISÉ', RAL: 'RAL (à définir ou demandé)' };
 const FINITION_CATALOGUE = { '9005 MAT': '9005 MAT', '7016 FT': 'RAL7016FT', 'BLANC 9016': 'BLANC 9016', 'ANODISÉ': 'ANODISÉ', RAL: 'RAL À DÉFINIR' };
 let DESIGNATION = new Map();                          // référence -> désignation (reconstruit depuis la bibliothèque)
-const PRODUITS_VIDES_MIN = gammeId === 'classic' ? 17 : 16;   // lignes vides affichées pour garder l'aspect de la feuille (RDB1 : 3 lignes d'accessoires de plus depuis novembre 2026)
+const PRODUITS_VIDES_MIN = gammeId === 'classic' ? 15 : 14;   // lignes vides affichées pour garder l'aspect de la feuille (RDB1 : 3 lignes d'accessoires de plus depuis novembre 2026)
 
 // Affichage des codes comme sur les fiches Excel d'origine (sans zéros devant quand l'Excel les affichait sans ; « aff » est ajouté aux données par outils/affichage_codes.py).
 // Les codes enregistrés restent complets ; un code modifié dans la bibliothèque s'affiche tel quel.
