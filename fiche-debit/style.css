@@ -327,3 +327,5 @@ table.profils td.nouveau, table.profils tr.porte td.nouveau, .acc-table td.nouve
 
 .zone-th label { display: block; margin: 6px 0; }
 .zone-th input { text-align: center; }
+
+.modeles-portes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0 10px; padding: 6px 8px; background: var(--gris-clair, #eef1f5); border-radius: 6px; }

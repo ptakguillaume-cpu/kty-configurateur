@@ -335,6 +335,8 @@ table.profils td.nouveau, table.profils tr.porte td.nouveau, .acc-table td.nouve
 .zone-th label { display: block; margin: 6px 0; }
 .zone-th input { text-align: center; }
 
+.modeles-portes { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 6px 0 10px; padding: 6px 8px; background: var(--gris-clair, #eef1f5); border-radius: 6px; }
+
 </style>
 </head>
 <body>
@@ -1793,6 +1795,8 @@ const PORTES_TYPES = [
   { id: 'dv', nom: 'Huisserie double : vantail DV + semi-fixe (jeu de 8 paumelles)', court: 'Porte DV', dv: true, paum: 'aluIso', extra: [] },
 ];
 const SEMI_FIXES_STD = [428, 528, 728, 828, 928];
+const HUIS_DV_A = [1256, 1456, 1656, 1856], HUIS_DV_B = [1270, 1470, 1670, 1870];          // huisseries double : type A (largeur = vantail + semi-fixe) et type B (+ 14 mm)
+const decalageDV = l => HUIS_DV_A.includes(l) ? 0 : 14;
 // Portes CA toute hauteur (cadre alu) : huisserie TH carrée sur mesure + vantail SV sur mesure (+ semi-fixe SV pour la double) + jeu de paumelles TH + béquille (+ vitrage isolant / plinthe, battée)
 PORTES_TYPES.push(
   { id: 'caTH', nom: 'Porte CA toute hauteur (TH) : huisserie, vantail SV, jeu 4 alu', court: 'Porte CA TH', th: true, extra: [] },
@@ -1809,15 +1813,17 @@ function ouvrirPorteComplete() {
   const champ = (v, titre, w = '70px') => h('input', { type: 'text', value: v, 'aria-label': titre, title: titre, autocomplete: 'off', style: `width:${w}` });
   const hHuis = champ('3000', 'Hauteur de l\'huisserie TH'), hVant = champ('25??', 'Hauteur du vantail (à préciser)'), wVant = champ('828', 'Largeur du vantail'), wSemi = champ('828', 'Largeur du semi-fixe');
   const zoneTH = h('div', { class: 'zone-th' }, h('label', {}, 'Huisserie TH : hauteur ', hHuis, ' mm'), h('label', {}, 'Vantail : hauteur ', hVant, ' × largeur ', wVant, ' mm'), h('label', { class: 'th-dv' }, 'Semi-fixe : largeur ', wSemi, ' mm'));
-  const type = h('select', { 'aria-label': 'Type de porte' }, PORTES_TYPES.map(t => h('option', { value: t.id, text: t.nom })));
-  const typeCourant = () => PORTES_TYPES.find(x => x.id === type.value);
+  const TYPES = PORTES_TYPES.filter(t => !(t.th && GAMME.id !== 'classic'));              // portes toute hauteur : Classic seulement
+  const type = h('select', { 'aria-label': 'Type de porte' }, TYPES.map(t => h('option', { value: t.id, text: t.nom })));
+  const typeCourant = () => TYPES.find(x => x.id === type.value);
   const majLarg = () => {
-    const dv = typeCourant().dv; larg.replaceChildren(...(dv ? [1270, 1470, 1670, 1870] : [737, 837, 937]).map(l => h('option', { value: l, text: dv ? `Huisserie ${l} (type B)` : `Huisserie ${l} (vantail ${l - 9})` })));
+    const dv = typeCourant().dv, ids = dv ? [...HUIS_DV_A, ...(GAMME.id === 'classic' ? HUIS_DV_B : [])] : [737, 837, 937];
+    larg.replaceChildren(...ids.map(l => h('option', { value: l, text: dv ? `Huisserie ${l} (type ${HUIS_DV_A.includes(l) ? 'A' : 'B'})` : `Huisserie ${l} (vantail ${l - 9})` })));
     const th = !!typeCourant().th; zoneTH.hidden = !th; zoneTH.querySelector('.th-dv').hidden = !dv;
     larg.parentElement && (larg.parentElement.hidden = th);                       // les portes TH se mesurent dans les cases ci-dessous
     vantailDV.hidden = infoDV.hidden = !dv || th; majSemi();
   };
-  const majSemi = () => { if (typeCourant().th) { infoDV.textContent = ''; return; } const w = nombre(larg.value) - 14 - nombre(vantailDV.value); infoDV.textContent = typeCourant().dv ? ` Semi-fixe : ${w} mm${SEMI_FIXES_STD.includes(w) ? '' : ' (sur mesure)'}` : ''; };
+  const majSemi = () => { if (typeCourant().th) { infoDV.textContent = ''; return; } const w = nombre(larg.value) - decalageDV(nombre(larg.value)) - nombre(vantailDV.value); infoDV.textContent = typeCourant().dv ? ` Semi-fixe : ${w} mm${SEMI_FIXES_STD.includes(w) ? '' : ' (sur mesure)'}` : ''; };
   type.addEventListener('change', majLarg); larg.addEventListener('change', majSemi); vantailDV.addEventListener('change', majSemi);
   const sens = h('select', { 'aria-label': 'Sens' }, h('option', { value: 'droit', text: 'Poussant droit (PD)' }), h('option', { value: 'gauche', text: 'Poussant gauche (PG)' }));
   const beqs = INDEX.filter(c => /^b[ée]quille double/i.test(c.des) && !/rosace\b.*\bpaire|^rosace/i.test(c.des)).filter((c, i, a) => a.findIndex(x => x.ref === c.ref) === i);
@@ -1836,11 +1842,11 @@ function ouvrirPorteComplete() {
     if (!va) manque.push(`vantail ${dimV}`);
     let sf = null, dimSF = 0;
     if (t.dv) {
-      dimSF = nombre(l) - 14 - dimV;
+      dimSF = nombre(l) - decalageDV(nombre(l)) - dimV;
       sf = trouverCatalogue(d => /^semi-fixe dv/i.test(d) && sensInverseRe.test(d) && (SEMI_FIXES_STD.includes(dimSF) ? new RegExp(`2036\\s?[x×]+\\s?${dimSF}`) : /dim\.?\s?sp|dim sp/i).test(d));
       if (!sf) manque.push(`semi-fixe ${dimSF}`);
     }
-    const pa = t.paum ? PAUMELLES_DOUBLES[t.paum] : null, codePa = pa ? pa.codes[etat.entete.finition] || '' : '';
+    const pa = t.paum && !HUIS_DV_A.includes(nombre(l)) ? PAUMELLES_DOUBLES[t.paum] : null, codePa = pa ? pa.codes[etat.entete.finition] || '' : '';
     if (pa && !codePa) manque.push('jeu de paumelles');
     if (manque.length) { info.textContent = `Pas de code au catalogue pour cette finition : ${manque.join(', ')}. Rien n'a été ajouté (choisissez une autre finition ou ajoutez à la main).`; return null; }
     if (pa) lignes.push({ ref: codePa, designation: pa.des, qte: n });
@@ -1891,10 +1897,29 @@ function ouvrirPorteComplete() {
     info.textContent = `Ajouté (${nb} porte${nb > 1 ? 's' : ''}) : ${lignes.map(x => x.ref).join(' + ')}. Vous pouvez en ajouter d'autres.`;
   };
   btnAjouter.addEventListener('click', ajouter); majSelection();
+  // Mes modèles de portes : on enregistre le réglage du formulaire (type, tailles, sens, béquille, nombre) sous un nom, puis on le retrouve en un clic.
+  const CLE_MODELES = 'kty_portes_modeles';
+  const lireModeles = () => { try { const m = JSON.parse(localStorage.getItem(CLE_MODELES) || '[]'); return Array.isArray(m) ? m : []; } catch { return []; } };
+  const ecrireModeles = m => { try { localStorage.setItem(CLE_MODELES, JSON.stringify(m)); } catch { /* stockage indisponible */ } };
+  const selModele = h('select', { 'aria-label': 'Mes modèles de portes' });
+  const majModeles = () => selModele.replaceChildren(h('option', { value: '', text: '— mes modèles —' }), ...lireModeles().filter(m => TYPES.some(t => t.id === m.type)).map((m, k) => h('option', { value: m.nom, text: m.nom })));
+  const lireReglage = () => ({ type: type.value, larg: larg.value, vantailDV: vantailDV.value, sens: sens.value, beq: beq.value, hHuis: hHuis.value, hVant: hVant.value, wVant: wVant.value, wSemi: wSemi.value, qte: qte.value });
+  const appliquerReglage = m => {
+    type.value = m.type; majLarg(); larg.value = m.larg; vantailDV.value = m.vantailDV; sens.value = m.sens; if ([...beq.options].some(o => o.value === m.beq)) beq.value = m.beq;
+    hHuis.value = m.hHuis; hVant.value = m.hVant; wVant.value = m.wVant; wSemi.value = m.wSemi; qte.value = m.qte; majSemi();
+  };
+  selModele.addEventListener('change', () => { const m = lireModeles().find(x => x.nom === selModele.value); if (m) { appliquerReglage(m); info.textContent = `Modèle « ${m.nom} » chargé : vous pouvez le modifier, le mettre dans la sélection ou l'ajouter.`; } });
+  const enregModele = () => {
+    const nom = (prompt('Nom du modèle (ex. « Bureau SV 937 isolant ») :') || '').trim(); if (!nom) return;
+    const m = lireModeles().filter(x => x.nom !== nom); m.push({ nom, ...lireReglage() }); ecrireModeles(m); majModeles(); selModele.value = nom; info.textContent = `Modèle « ${nom} » enregistré sur cet appareil.`;
+  };
+  const supprModele = () => { const nom = selModele.value; if (!nom || !confirm(`Supprimer le modèle « ${nom} » ?`)) return; ecrireModeles(lireModeles().filter(x => x.nom !== nom)); majModeles(); info.textContent = `Modèle « ${nom} » supprimé.`; };
+  majModeles();
   const f = h('div', { class: 'fenetre cloison hors-impression', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Porte complète', onkeydown: ev => { if (ev.key === 'Escape') fermer(); } },
     h('div', { class: 'fenetre-contenu', style: 'max-width:600px' },
       h('div', { class: 'fenetre-tete' }, h('h2', { text: 'Porte complète' })),
       h('p', { class: 'aide', text: 'Ajoute d\'un coup le vantail (et le semi-fixe), les options du type choisi et la béquille, dans un bloc de porte. L\'huisserie se choisit dans le tableau ; sa largeur sert ici à trouver la bonne taille de vantail.' }),
+      h('div', { class: 'modeles-portes' }, h('label', {}, 'Mes modèles ', selModele), h('button', { type: 'button', class: 'bouton', text: 'Enregistrer comme modèle', onclick: enregModele }), h('button', { type: 'button', class: 'bouton', text: 'Supprimer', onclick: supprModele })),
       h('label', {}, 'Type ', type), h('label', {}, 'Largeur de l\'huisserie (déjà choisie dans le tableau) ', larg, ' ', vantailDV, infoDV), zoneTH, h('label', {}, 'Sens ', sens), h('label', {}, 'Béquille ', beq), h('label', {}, 'Nombre de portes ', qte),
       h('div', {}, h('button', { type: 'button', class: 'bouton', text: '+ Mettre dans la sélection', onclick: dansSelection })), liste,
       info,
@@ -2038,7 +2063,7 @@ $('recherche').addEventListener('input', chercher);
 $('rechercheFinition').addEventListener('change', chercher);
 $('btnHuisseries').hidden = GAMME.id !== 'classic';
 $('btnHuisseries').addEventListener('click', ouvrirHuisseries);
-$('btnPorte').hidden = GAMME.id !== 'classic';
+$('btnPorte').hidden = false;
 $('btnPorte').addEventListener('click', ouvrirPorteComplete);
 $('btnLigneLibre').addEventListener('click', () => {
   etat.produits.push({ ref: '', designation: '', qte: '1' }); rendreProduits(); maj();
