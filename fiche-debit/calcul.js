@@ -184,7 +184,7 @@ const FINITION_FIN = /\s*[-,]\s*(?:-\s*)?(?:9005\s*MAT|RAL\s*7016\s*FT|7016\s*FT
 const ABREVIATIONS = [
   ['sans traverse', 'ss trav'], ['avec traverse', 'av trav'],
   ['Couvercle', 'Couv.'], ['Goulotte', 'Goul.'], ['électrique', 'élec.'], ['huisserie', 'Huis.'], ['paumelles', 'pau.'],
-  ['aluminium', 'alu'], ['toute hauteur', 'TH'], ['Classic', 'Clas.'], ['Traverse', 'Trav.'], ['panneau', 'Px.'],
+  ['aluminium', 'alu'], ['toute hauteur', 'TH'], ['Classic', 'Clas.'], ['Traverse', 'Trav.'],
   ['Aluminium', 'alu'], ['poussant gauche', 'PG'], ['poussant droit', 'PD'], ['traverse', 'Trav.'],
   ['Panneau platre', 'Px.'], ['Huisserie', 'Huis.'], ['largeur', 'lg'], ['hauteur', 'ht'], ['maxi', 'max'],
 ];
@@ -192,6 +192,7 @@ export function abreger(texte) {
   let t = String(texte || '').trim();
   for (let i = 0; i < 3; i++) t = t.replace(FINITION_FIN, '');
   for (const [a, b] of ABREVIATIONS) t = t.split(a).join(b);
+  t = t.replace(/\bpanneau\b/g, 'Px.');                              // « panneaux » (pluriel) reste écrit en entier
   t = t.replace(/\bdim\b\.?/g, '').replace(/\bAB\b/g, '').replace(/\bfdf\s*[x×]\s*mm\b/gi, 'x mm');
   return t.replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' ').trim();   // virgules remplacées par des espaces : texte net
 }

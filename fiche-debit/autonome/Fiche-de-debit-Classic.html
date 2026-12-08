@@ -583,7 +583,7 @@ const FINITION_FIN = /\s*[-,]\s*(?:-\s*)?(?:9005\s*MAT|RAL\s*7016\s*FT|7016\s*FT
 const ABREVIATIONS = [
   ['sans traverse', 'ss trav'], ['avec traverse', 'av trav'],
   ['Couvercle', 'Couv.'], ['Goulotte', 'Goul.'], ['électrique', 'élec.'], ['huisserie', 'Huis.'], ['paumelles', 'pau.'],
-  ['aluminium', 'alu'], ['toute hauteur', 'TH'], ['Classic', 'Clas.'], ['Traverse', 'Trav.'], ['panneau', 'Px.'],
+  ['aluminium', 'alu'], ['toute hauteur', 'TH'], ['Classic', 'Clas.'], ['Traverse', 'Trav.'],
   ['Aluminium', 'alu'], ['poussant gauche', 'PG'], ['poussant droit', 'PD'], ['traverse', 'Trav.'],
   ['Panneau platre', 'Px.'], ['Huisserie', 'Huis.'], ['largeur', 'lg'], ['hauteur', 'ht'], ['maxi', 'max'],
 ];
@@ -591,6 +591,7 @@ function abreger(texte) {
   let t = String(texte || '').trim();
   for (let i = 0; i < 3; i++) t = t.replace(FINITION_FIN, '');
   for (const [a, b] of ABREVIATIONS) t = t.split(a).join(b);
+  t = t.replace(/\bpanneau\b/g, 'Px.');                              // « panneaux » (pluriel) reste écrit en entier
   t = t.replace(/\bdim\b\.?/g, '').replace(/\bAB\b/g, '').replace(/\bfdf\s*[x×]\s*mm\b/gi, 'x mm');
   return t.replace(/\s*,\s*/g, ' ').replace(/\s+/g, ' ').trim();   // virgules remplacées par des espaces : texte net
 }
@@ -1695,7 +1696,7 @@ function chercher() {
   if (!trouves.length) { zone.append(h('li', { text: 'Aucun produit trouvé.' })); return; }
   for (const c of trouves.slice(0, 40)) {
     zone.append(h('li', {}, h('b', { text: c.ref }), h('span', { text: c.des + (c.hors ? ' (hors catalogue)' : '') }), h('span', { class: 'edi', text: c.edi }),
-      h('button', { type: 'button', class: 'bouton', text: 'Ajouter', onclick: () => { const ajoute = { ref: c.ref, designation: abreger(c.des), qte: '1' }; ajouterProduit(ajoute); const cv = c.edi === '05GOU' ? ajouterCouvercles(c, ajoute) : ''; rendreProduits(); annoncer(`Ajouté : ${c.ref}${cv}`); } })));
+      h('button', { type: 'button', class: 'bouton', text: 'Ajouter', onclick: () => { const kit = KITS[c.ref], ajoute = { ref: c.ref, designation: abreger(c.des), qte: kit?.qte || '1' }; ajouterProduit(ajoute); const cv = c.edi === '05GOU' ? ajouterCouvercles(c, ajoute) : kit ? ajouterKit(kit, ajoute) : ''; rendreProduits(); annoncer(`Ajouté : ${c.ref}${cv}`); } })));
   }
   if (trouves.length > 40) zone.append(h('li', { class: 'edi', text: `… ${trouves.length - 40} autres résultats : précisez la recherche.` }));
 }
@@ -1710,15 +1711,29 @@ function ajouterCouvercles(g, ligneG) {
   const cv = INDEX.find(c => c.edi === '05CGP' && c.fin === g.fin && (lg === '5' ? /5000|5m00/ : /3000|3m00/).test(c.des));
   if (!cv) return ' (pas de couvercle plat dans le catalogue pour cette finition : à ajouter à la main)';
   const q = { ref: cv.ref, designation: abreger(cv.des), qte: '2' };
-  Object.defineProperty(q, '_suit', { value: ligneG });                       // non énumérable : jamais enregistré
+  Object.defineProperty(q, '_suit', { value: { ligne: ligneG, ratio: 2 } });   // non énumérable : jamais enregistré
   ajouterProduit(q);
   return ` + 2 × ${cv.ref} (couvercle plat)`;
+}
+// Kits : un produit en entraîne d'autres (quantités liées, ou à saisir quand elles sont trop variables). Ex. accroche sur montant spécial renforcé → accroche panneaux ×2 + vis à bois (quantité à saisir).
+const KITS = {
+  '001706': { qte: '10', lignes: [{ ref: '006666', ratio: 2 }, { ref: '000934', ratio: 0 }] },      // ratio 0 = quantité à saisir
+};
+function ajouterKit(kit, ligne) {
+  const noms = [];
+  for (const k of kit.lignes) {
+    const c = INDEX.find(x => x.ref === k.ref);
+    const q = { ref: k.ref, designation: c ? abreger(c.des) : '', qte: k.ratio ? String(k.ratio * nombre(ligne.qte)) : '' };
+    if (k.ratio) Object.defineProperty(q, '_suit', { value: { ligne, ratio: k.ratio } });
+    ajouterProduit(q); noms.push(k.ratio ? `${q.qte} × ${k.ref}` : `${k.ref} (quantité à saisir)`);
+  }
+  return ' + ' + noms.join(' + ');
 }
 function suivreCouvercles(g, nouvelle) {
   const ancien = nombre(g.qte);
   for (const { p: q, tr } of lignesProduits) {
-    if (q._suit !== g || nombre(q.qte) !== 2 * ancien) continue;
-    q.qte = String(2 * nombre(nouvelle)); const i = tr.querySelector('td.n input'); if (i) i.value = q.qte;
+    if (!q._suit || q._suit.ligne !== g || nombre(q.qte) !== q._suit.ratio * ancien) continue;
+    q.qte = String(q._suit.ratio * nombre(nouvelle)); const i = tr.querySelector('td.n input'); if (i) i.value = q.qte;
   }
 }
 function ajouterProduit(p) {
