@@ -879,18 +879,73 @@ function ouvrirPorteComplete() {
 // ---------- fichiers : enregistrer, ouvrir, Excel, imprimer ----------
 const nomFichier = () => `${GAMME.prefixeFichier} ${etat.entete.chantier} ${etat.entete.niveau}`.replace(/\s+/g, ' ').trim().replace(/[\\/:*?"<>|]/g, '-');
 const TYPES_FICHIER = { kty: ['Fiche KTY (.kty)', 'application/x-kty-fiche'], json: ['Fiche KTY (.json)', 'application/json'], xlsx: ['Classeur Excel (.xlsx)', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'] };
+// ---- Dossier de rangement (Chrome / Edge) : on le choisit une fois ; ensuite « Enregistrer sous… », « Excel » et « Ouvrir… » s'ouvrent dans Société / Réf chantier ----
+const CLE_IDB = 'kty_dossier_fiches';
+const idb = () => new Promise((ok, ko) => { const r = indexedDB.open(CLE_IDB, 1); r.onupgradeneeded = () => r.result.createObjectStore('poignees'); r.onsuccess = () => ok(r.result); r.onerror = () => ko(r.error); });
+const idbLire = async cle => { try { const d = await idb(); return await new Promise((ok, ko) => { const q = d.transaction('poignees').objectStore('poignees').get(cle); q.onsuccess = () => ok(q.result); q.onerror = () => ko(q.error); }); } catch { return undefined; } };
+const idbEcrire = async (cle, v) => { try { const d = await idb(); await new Promise((ok, ko) => { const t = d.transaction('poignees', 'readwrite'); t.objectStore('poignees').put(v, cle); t.oncomplete = ok; t.onerror = () => ko(t.error); }); return true; } catch { return false; } };
+const nomDossier = t => String(t || '').replace(/[\\/:*?"<>|]/g, '-').replace(/\s+/g, ' ').trim().replace(/[. ]+$/, '').slice(0, 60);
+async function dossierRacine(demander) {
+  const r = await idbLire('racine'); if (!r) return null;
+  try {
+    let p = await r.queryPermission({ mode: 'readwrite' });
+    if (p !== 'granted' && demander) p = await r.requestPermission({ mode: 'readwrite' });
+    return p === 'granted' ? r : null;
+  } catch { return null; }
+}
+async function dossierChantier() {                       // Racine / Société / Réf chantier (créés au besoin) ; null si aucun dossier de rangement choisi ou autorisé
+  const racine = await dossierRacine(true); if (!racine) return null;
+  let d = racine;
+  try {
+    for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) if (n) d = await d.getDirectoryHandle(n, { create: true });
+    return d;
+  } catch { return racine; }
+}
+async function dossierExistant() {                      // comme dossierChantier, mais sans rien créer : s'arrête au dernier dossier qui existe
+  const racine = await dossierRacine(true); if (!racine) return null;
+  let d = racine;
+  try { for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) { if (!n) continue; d = await d.getDirectoryHandle(n); } } catch { /* dossier pas encore créé : on reste au dernier niveau trouvé */ }
+  return d;
+}
+async function ouvrirDialogue() {                       // « Ouvrir… » : s'ouvre dans le dossier du chantier si un dossier de rangement est choisi
+  if (window.showOpenFilePicker && await idbLire('racine')) {
+    try {
+      const debut = await dossierExistant().catch(() => null);
+      const [poignee] = await window.showOpenFilePicker({ ...(debut ? { startIn: debut } : {}), types: [{ description: 'Fiche KTY (.kty, .json)', accept: { 'application/x-kty-fiche': ['.kty'], 'application/json': ['.json'] } }] });
+      ouvrir(await poignee.getFile()); return;
+    } catch (err) { if (err && err.name === 'AbortError') return; }
+  }
+  $('fichierOuvrir').click();
+}
+async function choisirDossierFiches() {
+  if (!window.showDirectoryPicker) { alert('Ce navigateur ne permet pas de choisir un dossier de rangement (utilisez Chrome ou Edge sur PC).'); return; }
+  try {
+    const d = await window.showDirectoryPicker({ mode: 'readwrite', id: 'kty-fiches' });
+    if (await idbEcrire('racine', d)) annoncer(`Dossier de rangement : « ${d.name} ». Les fiches s'enregistreront dans ${d.name} / Société / Réf chantier.`);
+    else alert('Impossible de mémoriser ce dossier sur cet appareil.');
+    majBoutonDossier();
+  } catch (err) { if (!err || err.name !== 'AbortError') alert('Impossible de choisir ce dossier.'); }
+}
+async function majBoutonDossier() {
+  const b = $('btnDossier'); if (!b) return;
+  b.hidden = !window.showDirectoryPicker;
+  const r = await idbLire('racine'); b.textContent = r ? `Dossier : ${r.name}` : 'Dossier des fiches…';
+  b.title = r ? 'Les fiches s\'enregistrent dans ce dossier, rangées par Société puis Réf chantier. Cliquez pour en choisir un autre.' : 'Choisissez une fois le dossier où vous rangez vos fiches : « Enregistrer sous… » et « Excel » s\'ouvriront ensuite dans le bon dossier (Société / Réf chantier).';
+}
 async function telecharger(blob, nom) {
   const ext = nom.split('.').pop().toLowerCase();
   if (window.showSaveFilePicker && TYPES_FICHIER[ext]) {            // Chrome / Edge : vraie fenêtre « Enregistrer sous » (dossier et nom au choix)
     try {
-      const f = await window.showSaveFilePicker({ suggestedName: nom, types: [{ description: TYPES_FICHIER[ext][0], accept: { [TYPES_FICHIER[ext][1]]: ['.' + ext] } }] });
+      const debut = await dossierChantier().catch(() => null);
+      const f = await window.showSaveFilePicker({ suggestedName: nom, ...(debut ? { startIn: debut } : {}), types: [{ description: TYPES_FICHIER[ext][0], accept: { [TYPES_FICHIER[ext][1]]: ['.' + ext] } }] });
       const w = await f.createWritable(); await w.write(blob); await w.close();
-      annoncer(`Fichier enregistré : ${f.name}`); return;
-    } catch (err) { if (err && err.name === 'AbortError') return; }  // annulé : rien à faire ; autre erreur : téléchargement classique
+      annoncer(`Fichier enregistré : ${f.name}`); return true;
+    } catch (err) { if (err && err.name === 'AbortError') return false; }  // annulé : rien à faire ; autre erreur : téléchargement classique
   }
   const a = h('a', { href: URL.createObjectURL(blob), download: nom });          // Firefox, Safari : dossier Téléchargements
   document.body.append(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  return true;
 }
 function exporterExcel() {
   rappelIdentite();
@@ -937,10 +992,39 @@ function exporterExcel() {
   telecharger(creerXlsx({ nom: 'Fiche de débit', lignes: L, largeurs: [34, 14, 16, 10, 3, 34, 14, 18, 10] }), nomFichier() + '.xlsx');
 }
 function rappelIdentite() { if (!etat.entete.societe || !etat.entete.chantier) annoncer('Pensez à renseigner Société et Réf chantier : elles servent au nom du fichier.'); }
-function enregistrer() {
+async function enregistrer() {
   rappelIdentite();
   const contenu = JSON.stringify({ format: 'kty-fiche-debit', version: 1, gamme: gammeId, enregistre: new Date().toISOString(), etat }, null, 1);
-  telecharger(new Blob([contenu], { type: 'application/x-kty-fiche' }), nomFichier() + '.kty');          // extension .kty : double-clic ouvre l'application installée (Chrome / Edge)
+  if (await telecharger(new Blob([contenu], { type: 'application/x-kty-fiche' }), nomFichier() + '.kty')) noterRecente(contenu);          // extension .kty : double-clic ouvre l'application installée (Chrome / Edge)
+}
+// ---- Fiches récentes : les dernières fiches enregistrées ou ouvertes sont gardées sur l'appareil pour être rouvertes en un clic ----
+const CLE_RECENTES = 'kty_fiches_recentes', MAX_RECENTES = 12;
+const lireRecentes = () => { try { const r = JSON.parse(localStorage.getItem(CLE_RECENTES) || '[]'); return Array.isArray(r) ? r : []; } catch { return []; } };
+function noterRecente(texte) {
+  try {
+    const d = JSON.parse(texte), e = d.etat?.entete || {}, cle = [d.gamme || 'classic', e.societe, e.chantier, e.niveau].join('|').toLowerCase();
+    let liste = lireRecentes().filter(x => x.cle !== cle);
+    liste.unshift({ cle, gamme: d.gamme || 'classic', societe: e.societe || '', chantier: e.chantier || '', niveau: e.niveau || '', finition: e.finition || '', date: new Date().toISOString(), texte });
+    for (liste = liste.slice(0, MAX_RECENTES); liste.length; liste.pop()) { try { localStorage.setItem(CLE_RECENTES, JSON.stringify(liste)); break; } catch { /* trop gros : on garde moins de fiches */ } }
+  } catch { /* fiche illisible : rien à noter */ }
+}
+function ouvrirRecentes() {
+  const fermer = () => { f.remove(); document.body.style.overflow = ''; };
+  const liste = h('ul', { class: 'recentes' });
+  const rendre = () => {
+    const L = lireRecentes();
+    liste.replaceChildren(...(L.length ? L.map((x, k) => h('li', {},
+      h('button', { type: 'button', class: 'bouton', text: 'Ouvrir', onclick: () => { fermer(); ouvrirTexte(x.texte, `${x.chantier || 'fiche'} ${x.niveau}`.trim()); } }),
+      h('span', { class: 'recente-nom' }, h('b', { text: [x.societe, x.chantier].filter(Boolean).join(' — ') || '(sans nom)' }), ` ${x.niveau ? '· ' + x.niveau + ' ' : ''}· ${GAMMES[x.gamme]?.nom || x.gamme} · ${x.finition} · ${new Date(x.date).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}`),
+      h('button', { type: 'button', class: 'retirer', title: 'Retirer de la liste', 'aria-label': 'Retirer de la liste', text: '×', onclick: () => { try { localStorage.setItem(CLE_RECENTES, JSON.stringify(lireRecentes().filter((_, i) => i !== k))); } catch { /* stockage indisponible */ } rendre(); } })))
+      : [h('li', { class: 'aide', text: 'Aucune fiche pour l\'instant : elles apparaissent ici après « Enregistrer sous… » ou « Ouvrir… ».' })]));
+  };
+  const f = h('div', { class: 'fenetre cloison hors-impression', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Fiches récentes', onkeydown: ev => { if (ev.key === 'Escape') fermer(); } },
+    h('div', { class: 'fenetre-contenu', style: 'max-width:680px' },
+      h('div', { class: 'fenetre-tete' }, h('h2', { text: 'Fiches récentes' })),
+      h('p', { class: 'aide', text: 'Les dernières fiches enregistrées ou ouvertes sur cet appareil. Ouvrir une fiche remplace la fiche en cours : enregistrez-la d\'abord.' }),
+      liste, h('div', { class: 'actions', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'bouton principal', text: 'Fermer', onclick: fermer }))));
+  rendre(); document.body.append(f); document.body.style.overflow = 'hidden';
 }
 // Ouvre le contenu d'un fichier de fiche (.kty ou .json). Si la fiche est d'une autre gamme, on change de gamme puis on la rouvre (le contenu passe par sessionStorage).
 function ouvrirTexte(texte, nom) {
@@ -954,6 +1038,7 @@ function ouvrirTexte(texte, nom) {
       history.replaceState(null, '', location.pathname + location.search); location.reload(); return;
     }
     etat = fusion(d.etat); remplir(); rendreProduits(); chercher(); maj();
+    noterRecente(texte);
     annoncer(`Fiche ouverte : ${nom}`);
   } catch { alert('Ce fichier n\'est pas une fiche de débit enregistrée par cet outil.'); }
 }
@@ -966,15 +1051,74 @@ function ouvrir(fichier) {
 if ('launchQueue' in window) window.launchQueue.setConsumer(async params => {
   for (const poignee of params.files || []) { try { const f = await poignee.getFile(); ouvrirTexte(await f.text(), f.name); } catch { alert('Impossible d\'ouvrir ce fichier.'); } }
 });
+// Autre niveau : on repart de la fiche en cours (même société, même chantier, même finition) avec un autre niveau ; les quantités peuvent être gardées pour être corrigées.
+function niveauSuivant(n) {
+  const t = String(n || '').trim();
+  if (!t) return '';
+  if (/^rdc$/i.test(t)) return 'R+1';
+  const m = t.match(/^(.*?)(\d+)(\D*)$/);
+  return m ? `${m[1]}${Number(m[2]) + 1}${m[3]}` : t;
+}
+function ouvrirAutreNiveau() {
+  const niveau = h('input', { type: 'text', value: niveauSuivant(etat.entete.niveau), placeholder: 'ex. R+2', 'aria-label': 'Niveau de la nouvelle fiche', style: 'width:140px' });
+  const garder = h('input', { type: 'checkbox', checked: true, id: 'garderQuantites' });
+  const fermer = () => { f.remove(); document.body.style.overflow = ''; };
+  const creer = () => {
+    const copie = JSON.parse(JSON.stringify(etat));
+    copie.entete.niveau = niveau.value.trim(); copie.entete.mode = 'DEVIS';
+    copie.revision = etatInitial().revision;                                       // le suivi des modifications repart de zéro
+    const nouvelle = garder.checked ? copie : { ...etatInitial(), entete: copie.entete, cloison: copie.cloison };
+    etat = fusion(nouvelle); remplir(); rendreProduits(); chercher(); maj(); fermer();
+    annoncer(`Nouvelle fiche pour le niveau « ${etat.entete.niveau || '—'} » : ${garder.checked ? 'quantités reprises, à corriger.' : 'quantités vides.'} Pensez à l'enregistrer.`);
+  };
+  const f = h('div', { class: 'fenetre cloison hors-impression', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Autre niveau', onkeydown: ev => { if (ev.key === 'Escape') fermer(); } },
+    h('div', { class: 'fenetre-contenu', style: 'max-width:520px' },
+      h('div', { class: 'fenetre-tete' }, h('h2', { text: 'Fiche pour un autre niveau' })),
+      h('p', { class: 'aide', text: `Même société (${etat.entete.societe || '—'}), même chantier (${etat.entete.chantier || '—'}) et même finition. La fiche actuelle sera remplacée : enregistrez-la d'abord.` }),
+      h('label', {}, 'Niveau de la nouvelle fiche ', niveau),
+      h('label', { class: 'case' }, garder, ' Garder les quantités et les produits (à corriger ensuite)'),
+      h('div', { class: 'actions', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'bouton', text: 'Enregistrer la fiche actuelle…', onclick: enregistrer }), h('button', { type: 'button', class: 'bouton principal', text: 'Créer la fiche', onclick: creer }), h('button', { type: 'button', class: 'bouton', text: 'Annuler', onclick: fermer }))));
+  document.body.append(f); document.body.style.overflow = 'hidden'; niveau.focus(); niveau.select();
+}
 function nouvelle() {
   if (!confirm('Vous allez effacer la fiche.\nVeuillez confirmer cette action.')) return;
   etat = etatInitial(); remplir(); rendreProduits(); chercher(); maj();
   ouvrirCloison();
 }
-function imprimer() {
+// Contrôle avant impression : liste courte de ce qui semble anormal (ne bloque rien : « Imprimer quand même »).
+function controleImpression() {
+  const e = etat.entete, r = calculerFiche(), pb = [];
+  if (!e.societe) pb.push('Société non renseignée.');
+  if (!e.chantier) pb.push('Réf chantier non renseignée.');
+  if (e.finition === 'RAL' && !e.ral) pb.push('Finition RAL : le RAL demandé n\'est pas indiqué (« RAL À DÉFINIR » sera imprimé).');
+  for (const [id, L] of Object.entries(lignes)) if (nombre(r.qte[id]) > 0 && L.codeTd.classList.contains('absent')) pb.push(`Ligne « ${L.item.libelle || L.item.famille} ${L.item.longueur || L.item.largeur || ''} » : quantité saisie mais pas de code dans cette finition.`.replace('  ', ' '));
+  for (const p of etat.produits) {
+    const nom = (p.designation || p.ref || '').trim(); if (!nom && !String(p.qte).trim()) continue;
+    if (!String(p.ref || '').trim()) pb.push(`Liste : « ${nom} » n'a pas de code.`);
+    if (!(nombre(p.qte) > 0)) pb.push(`Liste : « ${nom} » n'a pas de quantité.`);
+    if (SANS_EQUIVALENT.has(p)) pb.push(`Liste : « ${nom} » (${p.ref}) n'a pas d'équivalent dans la finition : code à vérifier.`);
+  }
+  pb.push(...r.alertes);
+  const total = Object.values(r.qte).reduce((t, v) => t + nombre(v), 0) + etat.produits.reduce((t, p) => t + nombre(p.qte), 0) + FICHE.accessoires.reduce((t, a) => t + nombre(etat.accessoires[a.id]), 0);
+  if (!total) pb.push('Aucune quantité saisie sur la fiche.');
+  return [...new Set(pb)];
+}
+function imprimerVraiment() {
   const titre = document.title; document.title = nomFichier();
   window.print();
   document.title = titre;
+}
+function imprimer() {
+  const pb = controleImpression();
+  if (!pb.length) { imprimerVraiment(); return; }
+  const fermer = () => { f.remove(); document.body.style.overflow = ''; };
+  const f = h('div', { class: 'fenetre cloison hors-impression', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Contrôle avant impression', onkeydown: ev => { if (ev.key === 'Escape') fermer(); } },
+    h('div', { class: 'fenetre-contenu', style: 'max-width:560px' },
+      h('div', { class: 'fenetre-tete' }, h('h2', { text: 'Avant d\'imprimer' })),
+      h('p', { class: 'aide', text: `${pb.length} point${pb.length > 1 ? 's' : ''} à vérifier. Rien n'est bloqué : vous pouvez imprimer quand même.` }),
+      h('ul', { class: 'controle-liste' }, pb.map(t => h('li', { text: t }))),
+      h('div', { class: 'actions', style: 'margin-top:14px' }, h('button', { type: 'button', class: 'bouton principal', text: 'Corriger', onclick: fermer }), h('button', { type: 'button', class: 'bouton', text: 'Imprimer quand même', onclick: () => { fermer(); imprimerVraiment(); } }))));
+  document.body.append(f); document.body.style.overflow = 'hidden'; f.querySelector('button').focus();
 }
 
 // ---------- démarrage ----------
@@ -1000,7 +1144,10 @@ choixGamme.addEventListener('change', () => {
 document.querySelector('.barre h1 span').textContent = `gamme ${GAMME.nom}`;
 try { const att = sessionStorage.getItem('kty_a_ouvrir'); if (att) { sessionStorage.removeItem('kty_a_ouvrir'); const { texte, nom } = JSON.parse(att); setTimeout(() => ouvrirTexte(texte, nom), 0); } } catch { /* ignoré */ }
 document.title = `Fiche de débit ${GAMME.nom}`;
-$('btnOuvrir').addEventListener('click', () => $('fichierOuvrir').click());
+$('btnOuvrir').addEventListener('click', ouvrirDialogue);
+$('btnNiveau').addEventListener('click', ouvrirAutreNiveau);
+$('btnRecentes').addEventListener('click', ouvrirRecentes);
+$('btnDossier').addEventListener('click', choisirDossierFiches); majBoutonDossier();
 $('fichierOuvrir').addEventListener('change', ev => { if (ev.target.files[0]) ouvrir(ev.target.files[0]); ev.target.value = ''; });
 $('btnEnregistrer').addEventListener('click', enregistrer);
 $('btnExcel').addEventListener('click', exporterExcel);
