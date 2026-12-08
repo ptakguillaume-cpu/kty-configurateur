@@ -907,18 +907,34 @@ async function dossierRacine(demander) {
     return p === 'granted' ? r : null;
   } catch { return null; }
 }
+// Recherche tolérante d'un sous-dossier existant (majuscules, accents, espaces, tirets ignorés ; « SPINEART » retrouve « BUREAU SPINEART V3 » et inversement) pour ne pas en recréer un.
+const cleNom = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+async function chercherDossier(parent, nom) {            // { poignee } trouvée ; { ambigu: true } si plusieurs ressemblent ; {} si aucun
+  const voulu = cleNom(nom); if (!voulu) return {};
+  const noms = []; for await (const [n, x] of parent.entries()) if (x.kind === 'directory') noms.push(n);
+  const exact = noms.filter(n => cleNom(n) === voulu);
+  const proches = exact.length ? exact : noms.filter(n => { const c = cleNom(n); return c.length >= 3 && voulu.length >= 3 && (c.includes(voulu) || voulu.includes(c)); });
+  if (proches.length === 1) return { poignee: await parent.getDirectoryHandle(proches[0]) };
+  if (proches.length > 1) return { ambigu: true };
+  return {};
+}
 async function dossierChantier() {                       // Racine / Société / Réf chantier (créés au besoin) ; null si aucun dossier de rangement choisi ou autorisé
   const racine = await dossierRacine(true); if (!racine) return null;
   let d = racine;
   try {
-    for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) if (n) d = await d.getDirectoryHandle(n, { create: true });
+    for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) {
+      if (!n) continue;
+      const r = await chercherDossier(d, n);
+      if (r.ambigu) return d;                               // plusieurs dossiers ressemblent : on n'en crée pas un de plus, la fenêtre s'ouvre ici
+      d = r.poignee || await d.getDirectoryHandle(n, { create: true });
+    }
     return d;
   } catch { return racine; }
 }
 async function dossierExistant() {                      // comme dossierChantier, mais sans rien créer : s'arrête au dernier dossier qui existe
   const racine = await dossierRacine(true); if (!racine) return null;
   let d = racine;
-  try { for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) { if (!n) continue; d = await d.getDirectoryHandle(n); } } catch { /* dossier pas encore créé : on reste au dernier niveau trouvé */ }
+  try { for (const n of [nomDossier(etat.entete.societe), nomDossier(etat.entete.chantier)]) { if (!n) continue; const r = await chercherDossier(d, n); if (!r.poignee) break; d = r.poignee; } } catch { /* dossier pas encore créé : on reste au dernier niveau trouvé */ }
   return d;
 }
 async function ouvrirDialogue() {                       // « Ouvrir… » : s'ouvre dans le dossier du chantier si un dossier de rangement est choisi

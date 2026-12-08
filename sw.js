@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kty-app-v96'; // Augmentez le chiffre à chaque mise à jour pour forcer le refresh
+const CACHE_NAME = 'kty-app-v97'; // Augmentez le chiffre à chaque mise à jour pour forcer le refresh
 const urlsToCache = [
   './index.html',
   './style.css',
